@@ -379,3 +379,20 @@ export function found() {
         .success()
         .stdout(predicate::str::contains("No duplicate functions found"));
 }
+
+#[test]
+fn test_cross_file_respects_min_lines() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("file1.ts"), "\nexport function processData(items: number[]): number {\n    let result = 0;\n    for (const item of items) {\n        result += item;\n    }\n    return result;\n}\n").unwrap();
+    fs::write(dir.path().join("file2.ts"), "\nexport function processData(items: number[]): number {\n    let result = 0;\n    for (const item of items) {\n        result += item;\n    }\n    return result;\n}\n").unwrap();
+
+    let mut cmd = Command::cargo_bin("similarity-ts").unwrap();
+    cmd.arg(dir.path())
+        .arg("--no-types")
+        .arg("--no-size-penalty")
+        .arg("--min-lines")
+        .arg("20")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("processData").not());
+}

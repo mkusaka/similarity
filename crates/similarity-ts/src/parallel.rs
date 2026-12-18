@@ -85,51 +85,41 @@ pub fn check_cross_file_duplicates_parallel(
     options: &TSEDOptions,
     _fast_mode: bool,
 ) -> Vec<(String, SimilarityResult, String)> {
-    // Prepare all function pairs with file information
-    let mut all_functions = Vec::new();
-    for data in file_data {
-        let filename = data.path.to_string_lossy().to_string();
-        for func in &data.functions {
-            all_functions.push((filename.clone(), data.content.clone(), func.clone()));
-        }
-    }
+    // Borrow functions by file index instead of copying each file's content per function,
+    // and apply the same min_lines filter as the within-file check.
+    let functions: Vec<(usize, &FunctionDefinition)> = file_data
+        .iter()
+        .enumerate()
+        .flat_map(|(file_index, data)| data.functions.iter().map(move |func| (file_index, func)))
+        .filter(|(_, func)| options.min_tokens.is_some() || func.line_count() >= options.min_lines)
+        .collect();
 
-    // Generate all cross-file pairs
-    let mut pairs_to_check = Vec::new();
-    for i in 0..all_functions.len() {
-        for j in (i + 1)..all_functions.len() {
-            let (file1, _, _) = &all_functions[i];
-            let (file2, _, _) = &all_functions[j];
-
-            // Only check across different files
-            if file1 != file2 {
-                pairs_to_check.push((i, j));
-            }
-        }
-    }
-
-    // Process pairs in parallel
-    pairs_to_check
+    // Walk pairs lazily per outer index; materializing every O(n^2) pair exhausts memory.
+    (0..functions.len())
         .into_par_iter()
-        .filter_map(|(i, j)| {
-            let (file1, content1, func1) = &all_functions[i];
-            let (file2, content2, func2) = &all_functions[j];
-
-            // Use core's compare_functions
-            match similarity_core::compare_functions(func1, func2, content1, content2, options) {
-                Ok(similarity) => {
-                    if similarity >= threshold {
-                        Some((
-                            file1.clone(),
+        .flat_map_iter(|i| {
+            let (file_index1, func1) = functions[i];
+            let data1 = &file_data[file_index1];
+            functions[i + 1..]
+                .iter()
+                .filter(move |(file_index2, _)| *file_index2 != file_index1)
+                .filter_map(move |&(file_index2, func2)| {
+                    let data2 = &file_data[file_index2];
+                    match similarity_core::compare_functions(
+                        func1,
+                        func2,
+                        &data1.content,
+                        &data2.content,
+                        options,
+                    ) {
+                        Ok(similarity) if similarity >= threshold => Some((
+                            data1.path.to_string_lossy().to_string(),
                             SimilarityResult::new(func1.clone(), func2.clone(), similarity),
-                            file2.clone(),
-                        ))
-                    } else {
-                        None
+                            data2.path.to_string_lossy().to_string(),
+                        )),
+                        _ => None,
                     }
-                }
-                Err(_) => None,
-            }
+                })
         })
         .collect()
 }
