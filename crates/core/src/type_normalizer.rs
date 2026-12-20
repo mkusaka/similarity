@@ -158,13 +158,13 @@ fn normalize_function_syntax(type_str: &str) -> String {
         let mut paren_count = 0;
         let mut func_start = None;
 
-        for (i, ch) in before_arrow.chars().rev().enumerate() {
+        for (idx, ch) in before_arrow.char_indices().rev() {
             match ch {
                 ')' => paren_count += 1,
                 '(' => {
                     paren_count -= 1;
                     if paren_count == 0 {
-                        func_start = Some(arrow_pos - i - 1);
+                        func_start = Some(idx);
                         break;
                     }
                 }
@@ -424,6 +424,11 @@ fn levenshtein_distance(s1: &str, s2: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn normalize_function_syntax_handles_multibyte_params() {
+        assert_eq!(normalize_function_syntax("(値: 数) => void"), "(値: 数): void");
+    }
+
     use super::*;
     use crate::type_extractor::{PropertyDefinition, TypeDefinition, TypeKind};
 
